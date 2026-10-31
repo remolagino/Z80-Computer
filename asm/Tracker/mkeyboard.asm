@@ -9,7 +9,8 @@
 M_KEYBOARD_IO_ADDRESS EQU 0x60 ; Keypad Columns address
 
     include "mkeyboard_memoryMap.inc"
-    include "../lib/keyboard.inc"
+    include "mkeyboard.inc"
+;    include "../lib/keyboard.inc"
 
 
 mKeyboard_Init:
@@ -41,11 +42,11 @@ mKeyboard_Scan: ; Scan the keypad columns
     PUSH DE
     PUSH IX
 ; Read modifiers keys (shift, ctrl, alt)
-    IN A, (M_KEYBOARD_IO_ADDRESS + KEYBOARD_MODIFIERS_COL)
+    IN A, (M_KEYBOARD_IO_ADDRESS + M_KEYBOARD_MODIFIERS_COL)
     LD (M_KEYBOARD_MODIFIERS),A
 ; Keyboard scan
     LD C, M_KEYBOARD_IO_ADDRESS
-    LD IX, DECODE_MATRIX ; Pointer to rows data
+    LD IX, M_DECODE_MATRIX ; Pointer to rows data
     LD DE, M_KEYBOARD_STATE
 .colLoop:
     IN A, (C)
@@ -90,8 +91,8 @@ mKeyboard_Scan: ; Scan the keypad columns
 ; Why the specific process for them : because there are 8 keys in this column 
 ; but only 5 keys in the other columns. So either we handle them separately
 ; or we add 3 dummy rows in the other columns (wasting 3x15 process loop)
-    LD IX, CTRL_KEYS_MATRIX ; Pointer to control keys Columns data
-    IN A, (M_KEYBOARD_IO_ADDRESS + KEYBOARD_CONTROL_COL)
+    LD IX, M_CTRL_KEYS_MATRIX ; Pointer to control keys Columns data
+    IN A, (M_KEYBOARD_IO_ADDRESS + M_KEYBOARD_CONTROL_COL)
     LD B, 8 ; Number of modifier keys to scan (8 bits)
 .controlRowLoop:
     PUSH AF
@@ -153,7 +154,7 @@ mOnKeyPressed:
     PUSH HL
     LD A, (IX)
     LD HL, (M_KEYBOARD_ONKEYPRESSED_HANDLER)
-    RST 0x10
+    RST 0x10   ; CALL HL
     POP HL
     POP DE
     POP BC
@@ -165,7 +166,7 @@ mOnKeyReleased:
     PUSH HL
     LD A, (IX)
     LD HL, (M_KEYBOARD_ONKEYRELEASED_HANDLER)
-    RST 0x10
+    RST 0x10    ; CALL HL
     POP HL
     POP DE
     POP BC
