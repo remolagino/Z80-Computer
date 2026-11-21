@@ -56,8 +56,8 @@ The **Z80 MainBoard v2** is a modular retro computer providing:
   - **Philips SAA1099**: 6 stereo tone channels, 2 noise generators, and 2 envelope controllers.
 - **Active Analog Stereo Mixer**: Dual **TL072CP** low-noise JFET op-amps combining SAA1099 stereo and YM3812 mono audio with individual level trim potentiometers and standard 3.5mm stereo output jack.
 - **Z80 CTC**: 4-channel counter/timer fed by an independent **1.8432 MHz** baud oscillator for precise 115,200 baud serial clocking.
-- **Z80 SIO/2 with Onboard Dual USB Type-C**: Two **WCH CH340N** USB-to-UART converters providing direct plug-and-play USB connection for Terminal Console (Channel A) and SerialFS / PC file transfer (Channel B).
-- **Z80 PIO**: Software-driven high-speed SPI (supporting dual MicroSD cards with native FAT16), I2C bus (DS3231 RTC & AT24C32 EEPROM), and **dual SNES gamepad connectors**.
+- **Z80 SIO/2**: Two **WCH CH340N** USB-to-UART converters providing direct plug-and-play USB connection for Terminal Console (Channel A) and SerialFS / PC file transfer (Channel B).
+- **Z80 PIO**: Software-driven high-speed SPI (supporting dual MicroSD cards with native FAT16), I2C bus (DS3231 RTC & AT24C32 EEPROM), and two SNES gamepad connectors.
 - **Keyboard Subsystem**: Custom scanned alphanumeric matrix keyboard with dedicated status LED flip-flop latches (Caps Lock / Activity).
 
 
@@ -136,7 +136,7 @@ The design files are located in [`schematics/`](file:///c:/Users/remol/Documents
 | **4** | [`SCH_Main Board_4-Mixer.pdf`](file:///c:/Users/remol/Documents/Z80-Computer/schematics/SCH_Main%20Board_4-Mixer_2026-11-21.pdf) | U27 (TL072CP), U28 (TL072CP), R29/R30/R31 (10k Trimpots), CN3 (PJ-328A0-B) | Active 2-stage stereo summing amplifier, virtual ground generator (`AGND`), low-pass filter (27pF/47pF), and 3.5mm headphone/line-out jack. |
 | **5** | [`SCH_Main Board_5-SAA1099.pdf`](file:///c:/Users/remol/Documents/Z80-Computer/schematics/SCH_Main%20Board_5-SAA1099_2026-11-21.pdf) | U22 (Philips SAA1099), OSC4 (8.000 MHz), Low-Pass RC Network | 6-channel stereo sound generator, dedicated 8 MHz canned oscillator, and stereo output biasing networks. |
 | **6** | [`SCH_Main Board_6-V9938.pdf`](file:///c:/Users/remol/Documents/Z80-Computer/schematics/SCH_Main%20Board_6-V9938_2026-11-21.pdf) | U17 (Yamaha V9938), U18–U21 (4x TMS4464), X1 (21.47727 MHz), Q6–Q9 (2SC1815-GR), U23 (74LS32), PS1 (Mini-DIN 6), P2 | MSX2 VDP, 128 KB VRAM with dual CAS banks, 21.477 MHz crystal, 75Ω NPN video output drivers, Mini-DIN 6 RGB jack, and 16-pin keyboard matrix header. |
-| **7** | [`SCH_Main Board_7-Serial Adapter CH340.pdf`](file:///c:/Users/remol/Documents/Z80-Computer/schematics/SCH_Main%20Board_7-Serial%20Adapter%20CH340_2026-11-21.pdf) | U50 (CH340N for SIO Channel A), U24 (CH340N for SIO Channel B), USB1 & USB2 (UX-150-ARG4 Type-C) | Onboard dual USB Type-C serial adapters with 22Ω damping resistors and independent VBUS decoupling. |
+| **7** | [`SCH_Main Board_7-Serial Adapter CH340.pdf`](file:///c:/Users/remol/Documents/Z80-Computer/schematics/SCH_Main%20Board_7-Serial%20Adapter%20CH340_2026-11-21.pdf) | U50 (CH340N for SIO Channel A), U24 (CH340N for SIO Channel B), USB1 & USB2 (UX-150-ARG4 mini USB) | Onboard dual USB-to-serial adapters with 22Ω damping resistors and independent VBUS decoupling. |
 | **8** | [`SCH_Main Board_8-MMU.pdf`](file:///c:/Users/remol/Documents/Z80-Computer/schematics/SCH_Main%20Board_8-MMU_2026-11-21.pdf) | U34 (74LS670), U35 (74LS670), U38 (74LS74), U33 (74LS541), U41 (74LS14), U43/U44 (74LS32) | Hardware MMU built from dual 4x4 register files, configuration latch, bus readback transceiver, and cartridge swap multiplexer. |
 | **9** | [`SCH_Main Board_9-9. Keyboard Led.pdf`](file:///c:/Users/remol/Documents/Z80-Computer/schematics/SCH_Main%20Board_9-9.%20Keyboard%20Led_2026-11-21.pdf) | U48 (74LS74), CN9 (JST-PH 3-pin B3B-PH-K-S), R75/R76 (500Ω) | Dual D-Flip-Flop latching keyboard status LEDs (Caps Lock / Num Lock / Activity) driven from PIO Port A. |
 | **10**| [`SCH_Main Board_10-Power.pdf`](file:///c:/Users/remol/Documents/Z80-Computer/schematics/SCH_Main%20Board_10-Power_2026-11-21.pdf) | F1 (RXEF110-2 PTC Fuse), L2 (CBM453215 Choke), C67 (470µF Bulk Cap), CN4/CN6/CN7 (JST-XH 2-pin) | Overcurrent protection, high-frequency EMI power filtering, bulk decoupling, and external DC power input headers. |
@@ -267,13 +267,13 @@ The system uses full 8-bit I/O address decoding through 74LS138 (U9) and 74LS32 
 - **Channel 1 & 2 (Baud Generators)**: Connected to external 1.8432 MHz oscillator (OSC2) on `CLK/TRG1` and `CLK/TRG2`. With CTC programmed for Counter Mode and time constant = `1`, the zero count outputs (`ZC/TO1`, `ZC/TO2`) deliver a 115,200 baud clock (16x prescaler on SIO).
 - **Channel 3 (Down-Counter)**: Driven by 10 MHz system clock, providing millisecond delays via `IN A, (CTC_CHANNEL_3)`.
 
-### 3. Z80 SIO & Dual USB Type-C Interface (CH340N)
+### 3. Z80 SIO & Dual USB-to-Serial Interface (CH340N)
 
 - **Z84C4210PEC (SIO/2)**: Provides two independent full-duplex serial channels.
 - **Onboard Dual CH340N USB-to-UART (Sheet 7)**:
   - **USB2 (Channel A)**: WCH CH340N (U50) connected to SIO Channel A (`TXA`, `RXA`). Primary console interface.
-  - **USB1 (Channel B)**: WCH CH340N (U24) connected to SIO Channel B (`TXB`, `RXB`). Used for PC SerialFS link and high-speed data uploading.
-  - Both ports use modern USB Type-C receptacles (UX-150-ARG4) with 22Ω damping resistors and 100nF filtering.
+  - **USB1 (Channel B)**: WCH CH340N (U24) connected to SIO Channel B (`TXB`, `RXB`). Used for PC SerialFS link and data uploading.
+  - Both ports use miniUSB receptacles (UX-150-ARG4) with 22Ω damping resistors and 100nF filtering.
 
 ### 4. Z80 PIO: SNES Gamepads, SPI & I2C Bus
 
@@ -317,7 +317,7 @@ Configured in **Mode 3 (Bit Control Mode)**:
 - **Philips SAA1099**: Driven at 8.000 MHz (OSC4). Delivers 6 stereo channels of PSG audio, noise, and envelope generation.
 - **Active Analog Mixer (Sheet 4)**:
   - Dual **TL072CP** low-noise JFET op-amps (U27 and U28).
-  - Virtual Ground reference (`AGND`) generated at 2.5V via precision voltage divider (R34, R35).
+  - Virtual Ground reference (`AGND`) generated at 2.5V via voltage divider (R34, R35).
   - Left Channel: SAA1099 Left + YM3812 Mono mixed via summing resistors.
   - Right Channel: SAA1099 Right + YM3812 Mono mixed via summing resistors.
   - Individual 10kΩ trimming potentiometers (R29 for SAA Left, R31 for SAA Right, R30 for YM3812) for audio balance.
@@ -338,26 +338,6 @@ Configured in **Mode 3 (Bit Control Mode)**:
 
 - Two onboard push-pull MicroSD card sockets (U29 and H1).
 - Native FAT16 master boot record (MBR), partition boot record (BPB), directory table traversal, and cluster management routines in ROM.
-
----
-
-## Connectors & Pinout Reference
-
-| Connector | Type | Function | Pinout / Description |
-| :--- | :--- | :--- | :--- |
-| **CN8** | ER42BGFBK (42-Pin Edge) | Cartridge & Expansion Bus | Full address (`A0-A15`), extended address (`E_ADDR[14:18]`), data (`D0-D7`), control lines, `CART_ROM_SWAP`, `CE_ROM_CART`, +5V, GND. |
-| **PS1** | Mini-DIN 6-Pin | RGB Video Output | **Pin 1**: Red (`VID_R`), **Pin 2**: Green (`VID_G`), **Pin 3**: Blue (`VID_B`), **Pin 4**: Sync (`VID_S`), **Pins 5–6**: GND. |
-| **CN3** | 3.5mm Stereo Jack (PJ-328A0-B) | Audio Output | **Tip**: Left Audio, **Ring**: Right Audio, **Sleeve**: Ground. |
-| **USB2** | USB Type-C (UX-150-ARG4) | Terminal Console (CH340N) | Connected to Z80 SIO Channel A (115,200 baud). |
-| **USB1** | USB Type-C (UX-150-ARG4) | Auxiliary / SerialFS (CH340N) | Connected to Z80 SIO Channel B (115,200 baud). |
-| **U46** | JST-XH 5-Pin | SNES Gamepad 1 | **1**: +5V, **2**: `SNES_CLK`, **3**: `SNES_LATCH1`, **4**: `SNES_DATA`, **5**: GND. |
-| **U47** | JST-XH 5-Pin | SNES Gamepad 2 | **1**: +5V, **2**: `SNES_CLK`, **3**: `SNES_LATCH2`, **4**: `SNES_DATA`, **5**: GND. |
-| **U29** | MicroSD Push-Pull Slot | Primary MicroSD Slot 1 | SPI Mode: CS1 on PIO Port B Pin 4 (`SPI_CS_1`). |
-| **H1** | MicroSD Push-Pull Slot | Secondary MicroSD Slot 2 | SPI Mode: CS2 on PIO Port B Pin 3 (`SPI_CS_2`). |
-| **U30** | 5-Pin Header | Real-Time Clock (I2C) | **1**: VCC, **2**: GND, **3**: `I2C_SDA`, **4**: `I2C_SCL`, **5**: `I2C_SQW`. |
-| **P2** | 2x8 Pin Header (16-Pin) | Alphanumeric Keyboard Matrix| Matrix row/column scan lines and modifier strobe lines. |
-| **CN9** | JST-PH 3-Pin (B3B-PH) | Keyboard Status LEDs | **1**: LED 1 (Caps Lock), **2**: LED 2 (Activity), **3**: VCC (via 500Ω resistors). |
-| **CN4/6/7**| JST-XH 2-Pin | DC 5V Power Input | **1**: +5V DC, **2**: GND. |
 
 ---
 
