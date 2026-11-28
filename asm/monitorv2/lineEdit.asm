@@ -108,9 +108,12 @@ LineEdit: ;handle line editing (display at HL), exit when Enter is pressed
 
     PUSH DE
     PUSH HL
+    CALL LineEdit_SerSave
     PUSH IX
     POP DE
     CALL PutS ; increment HL on its own
+    CALL LineEdit_SerRest
+    CALL LineEdit_SerRight
     POP HL
     POP DE
     INC HL
@@ -188,11 +191,13 @@ LineEdit: ;handle line editing (display at HL), exit when Enter is pressed
 
     PUSH HL
     PUSH DE
+    CALL LineEdit_SerSave
     PUSH IX
     POP DE
     CALL PutS
     LD A, ' ' ; clear last char
     CALL PutC
+    CALL LineEdit_SerRest
     POP DE
     POP HL
     JP .displayCursor
@@ -221,11 +226,13 @@ LineEdit: ;handle line editing (display at HL), exit when Enter is pressed
 
     PUSH HL
     PUSH DE
+    CALL LineEdit_SerSave
     PUSH IX
     POP DE
     CALL PutS
     LD A, ' ' ; clear last char
     CALL PutC
+    CALL LineEdit_SerRest
     POP DE
     POP HL
     JP .displayCursor
@@ -253,8 +260,36 @@ LineEdit: ;handle line editing (display at HL), exit when Enter is pressed
     POP AF
     RET
 
-MSG_EDITING_EmptyBuffer:
-    DB "                                                                           ", 0x00
+; VT100 serial cursor helpers (no-op when STREAM_OUT_SERIAL is off)
+LineEdit_SerSave:
+    LD A, '7'
+    JR LineEdit_SerEscChar
+LineEdit_SerRest:
+    LD A, '8'
+LineEdit_SerEscChar:
+    PUSH AF
+    LD A, (STDIO_STREAM_SELECT)
+    AND STREAM_OUT_SERIAL
+    JR Z, .ser_skip
+    LD A, ESC_KEY_CODE
+    CALL SendChar_A
+    POP AF
+    CALL SendChar_A
+    RET
+.ser_skip:
+    POP AF
+    RET
 
+LineEdit_SerRight:
+    LD A, (STDIO_STREAM_SELECT)
+    AND STREAM_OUT_SERIAL
+    RET Z
+    LD A, ESC_KEY_CODE
+    CALL SendChar_A
+    LD A, '['
+    CALL SendChar_A
+    LD A, 'C'
+    CALL SendChar_A
+    RET
 
     ENDIF

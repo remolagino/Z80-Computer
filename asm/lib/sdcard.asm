@@ -15,6 +15,8 @@ SDCARD_SendCmd: ; Send a command to the SD card (in HL)
     PUSH HL
     PUSH BC
 
+    LD A, 0xFF
+    CALL SPI_SEND_BYTE_A ; N_RC >= 8 idle clocks before every command
     LD A, 0x00
     LD B, 0x06 ; Number of bytes to send (CMD + ARG + CRC)
     CALL SPI_SEND_BYTES
@@ -74,7 +76,7 @@ SDCARD_WaitDataToken: ; Wait for a token from the SD card,token in (HL), Z flag 
     PUSH BC
     PUSH DE
     PUSH HL
-    LD B, 0x30 ; Number of  bytes to get
+    LD B, 0xFF ; Number of wait bytes to get
 .byteLoop:
     CALL SPI_READ_BYTE
     ; check if E is still 0xFF, if not this is a valid response
@@ -131,6 +133,9 @@ SDCARD_READ_BLOCK:
     RL D      ; multiply by 2 with carry
     RL C      ; etc.
     RL B
+; Leading 0xFF flush (8 clocks) before CMD17
+    LD A, 0xFF
+    CALL SPI_SEND_BYTE_A
 ; send CMD17 0x51, 0x00, 0x00, 0x00, 0x00, 0xFF ; CMD17 - READ_SINGLE_BLOCK
     LD A, 0x51
     CALL SPI_SEND_BYTE_A
@@ -146,9 +151,15 @@ SDCARD_READ_BLOCK:
     CALL SPI_SEND_BYTE_A
 ; Wait R1
     CALL SDCARD_Wait_R1
-    JP C, .error
+    JR NC, .r_r1_ok
+    LD A, 0x82
+    JP .error
+.r_r1_ok:
     CP 0x00
-    JP NZ, .error
+    JR Z, .r_tok
+    LD A, 0x83
+    JP .error
+.r_tok:
 ; Read Data Token
     CALL SDCARD_WaitDataToken
     JP C, .error
@@ -192,7 +203,7 @@ SDCARD_READ_BLOCK:
 SDCARD_WRITE_BLOCK:
     PUSH BC
     PUSH DE
-;    PUSH HL
+    PUSH HL
     CP SPI_CS1_BIT
     JP Z, .cs1_select
     CP SPI_CS2_BIT
@@ -213,6 +224,22 @@ SDCARD_WRITE_BLOCK:
     RL D      ; multiply by 2 with carry
     RL C      ; etc.
     RL B
+; Wait for card ready (0xFF) before CMD24 (required for back-to-back writes)
+    PUSH BC
+    LD BC, 0x2000
+.wait_ready_w:
+    CALL SPI_READ_BYTE
+    CP 0xFF
+    JR Z, .ready_w
+    DEC BC
+    LD A, B
+    OR C
+    JR NZ, .wait_ready_w
+    POP BC
+    LD A, 0x71
+    JP .error
+.ready_w:
+    POP BC
 ; SDCARD_CMD24  :   DB  0x58, 0x00, 0x00, 0x00, 0x00, 0xFF ; CMD24 - WRITE_BLOCK
     LD A, 0x58
     CALL SPI_SEND_BYTE_A
@@ -253,49 +280,53 @@ SDCARD_WRITE_BLOCK:
     CALL SPI_SEND_BYTE_A ; send CRC byte from the SD card
     LD A, 0xFF
     CALL SPI_SEND_BYTE_A ; send second CRC byte from the SD card
-; fetch Data Respone
+; fetch Data Response (poll up to 16 bytes past leading 0xFF per SD SPI spec)
+    LD B, 16
+.wait_data_resp:
     CALL SPI_READ_BYTE
+    CP 0xFF
+    JR NZ, .got_data_resp
+    DJNZ .wait_data_resp
+    LD A, 0x72
+    JP .error
+.got_data_resp:
     AND 0x1F            ; keep the 5 LS bits
     CP 0x05             ; 00101 = Data accepted
-    JP NZ, .error
+    JR Z, .w_busy_start
+    LD A, 0x74
+    JP .error
+.w_busy_start:
 ; --- Attente de la fin d'écriture (Busy) ---
-    LD BC, 0x8000
+    LD D, 4             ; 4 x 65536 polls (~4-6s for slow SD erase/GC)
+    LD BC, 0x0000
 .wait_busy:
+    CALL SPI_READ_BYTE
+    CP 0xFF             ; busy until card returns 0xFF
+    JR Z, .w_busy_done
     DEC BC
     LD A, B
     OR C
-    LD A, 0xFF
-    JP Z, .error
-    CALL SPI_READ_BYTE
-    OR A                ; 0x00 during SDCard write operation
-    JR Z, .wait_busy    ; when done, return 0xFF
+    JR NZ, .wait_busy
+    DEC D
+    JR NZ, .wait_busy
+    LD A, 0x75
+    JP .error
+.w_busy_done:
 
-.CMD13: ; check write status
-    PUSH HL
-    LD HL, SDCARD_CMD13
-    CALL SDCARD_SendCmd
-    POP HL
-    CALL SDCARD_Wait_R1 ; Wait for response from SD card
-    LD B, A             ; Store R1
-    CALL SPI_READ_BYTE  ; Get second byte (Status)
-    LD C, A             ; store the status
-    ;Test if success : B and C must be 0x00
-    LD A, B
-    OR C
-    JR NZ, .error
+; Write complete (Data Response 0x05 accepted + busy cleared to 0xFF)
 
 ; reset the SPI lines
     CALL SPI_endCom
 ; reset the carry flag for success and return
     XOR A
-;    POP HL
+    POP HL
     POP DE
     POP BC
     RET
 .error:
     CALL SPI_endCom
     SCF
-;    POP HL
+    POP HL
     POP DE
     POP BC
     RET
@@ -303,6 +334,41 @@ SDCARD_WRITE_BLOCK:
 ; Write a block of data to the SD card :
 ;    * CS (SPI_CS1_BIT or SPI_CS2_BIT) in A
 ;    * Return : Success carry flag reset A=0x00
+
+; Pre-initialize SPI bus and park BOTH SD card slots (CS1 & CS2) into SPI Idle
+; mode (CMD0) before any data transfers occur on either card.
+; Prevents an uninitialized card in Native SD mode from being wedged by the
+; other card's SPI traffic. Empty slots time out harmlessly.
+SDCARD_PREINIT_BUS:
+    PUSH AF
+    PUSH BC
+    PUSH HL
+
+    CALL SPI_Init           ; Configure PIO Port B + 80 dummy clocks (CS1=1, CS2=1)
+
+    ; Park Slot 1 (CS1) in SPI Idle mode
+    CALL SPI_CS1_SELECT
+    LD A, 0xFF
+    CALL SPI_SEND_BYTE_A
+    LD HL, SDCARD_CMD0
+    CALL SDCARD_SendCmd
+    CALL SDCARD_Wait_R1
+    CALL SPI_endCom
+
+    ; Park Slot 2 (CS2) in SPI Idle mode
+    CALL SPI_CS2_SELECT
+    LD A, 0xFF
+    CALL SPI_SEND_BYTE_A
+    LD HL, SDCARD_CMD0
+    CALL SDCARD_SendCmd
+    CALL SDCARD_Wait_R1
+    CALL SPI_endCom
+
+    POP HL
+    POP BC
+    POP AF
+    RET
+
 SDCARD_INIT: ; initialize the SD Card
     ; PUSH AF
     ; LD A ,'I'
@@ -332,15 +398,20 @@ SDCARD_INIT: ; initialize the SD Card
 .cs2_select:
     CALL SPI_CS2_SELECT
 .CMD0:
-    ; LD A, 0xFF
-    ; CALL SPI_SEND_BYTE_A
-
-    LD HL, SDCARD_CMD0 ; Prepare CMD0 command
-    CALL SDCARD_SendCmd ; Send CMD0 to SD card
-    CALL SDCARD_Wait_R1 ; Wait for response from SD card
-    JP C, .error
-    CP 0x01 ; correct response
+    LD B, 10                ; Retry CMD0 up to 10 times for dual-card resilience
+.cmd0_retry:
+    PUSH BC
+    LD A, 0xFF
+    CALL SPI_SEND_BYTE_A    ; Flush 8 clocks with CS low before CMD0
+    LD HL, SDCARD_CMD0      ; Prepare CMD0 command
+    CALL SDCARD_SendCmd     ; Send CMD0 to SD card
+    CALL SDCARD_Wait_R1     ; Wait for response from SD card
+    POP BC
+    JR C, .cmd0_next
+    CP 0x01                 ; Idle state = success
     JP Z, .CMD8
+.cmd0_next:
+    DJNZ .cmd0_retry
     AND 0x0F
     OR  SDCARD_CMD0_ERR
     JP .error
@@ -369,7 +440,7 @@ SDCARD_INIT: ; initialize the SD Card
     LD A, SDCARD_CMD8_ERR + 0x0F
     JP .error
 .CMD55:
-    LD BC, 200 ; counts number of iteration before success
+    LD BC, 1000 ; ~1.25s timeout for hot-plug / slow SD cards
 .cmd41_waitloop:
     DEC BC
     LD A, B
@@ -451,6 +522,7 @@ SDCARD_INIT: ; initialize the SD Card
 ; Read the write status (CMD13) from the SD card :
 ;    * CS (SPI_CS1_BIT or SPI_CS2_BIT) in A
 ;    * Return : Success Carry flag cleared and A=0x00
+    IFNDEF MONITOR_ROM_COMPACT
 SDCARD_GET_STATUS:
     PUSH HL
     CP SPI_CS1_BIT
@@ -486,6 +558,7 @@ SDCARD_GET_STATUS:
     SCF
     POP HL
     RET
+    ENDIF ; MONITOR_ROM_COMPACT
 
 
 ; SD Card Commands

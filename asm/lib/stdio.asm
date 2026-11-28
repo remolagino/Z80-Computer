@@ -514,10 +514,25 @@ SIO_GETC: ; get a character from serial, 0x00 is empty
     JP Z, .escape
     CP 0x7F
     RET NZ
-    LD A, 'X'
+    LD A, BKSP_KEY_CODE
     RET
 .escape:
-    CALL ReceiveChar_A
+    ; Short ~6ms timeout so bare ESC or floating RX noise never hangs
+    PUSH BC
+    LD BC, 1500
+.esc_wait:
+    CALL ReceiveCharNB_A
+    OR A
+    JR NZ, .esc_got
+    DEC BC
+    LD A, B
+    OR C
+    JR NZ, .esc_wait
+    POP BC
+    LD A, ESC_KEY_CODE
+    RET
+.esc_got:
+    POP BC
     CP '['
     JP Z, .escapedSequence
 

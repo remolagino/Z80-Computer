@@ -6,6 +6,9 @@
     IFNDEF __TEST_TUNE__
     DEFINE __TEST_TUNE__ 1
 
+VGM_TUNE_NAME:
+    DB  "Built-in OPL2 Test Tune", 0x00
+
 TEST_VGM_DATA:
     ; --- VGM 1.50 Header (128 bytes total, linear) ---
     ; 0x00: Magic "Vgm "

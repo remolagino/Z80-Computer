@@ -40,6 +40,9 @@ FAT_BOOT_INIT_DCBs:
 
     LD A, 'X' ; reset drive letter in mirror to avoid false positive
     LD (FAT_MIRROR_DCB + FAT_DRIVE_CONTROL.DRIVE_LETTER), A
+
+    ; Park both SD card slots (CS1 & CS2) into SPI Idle mode before any mount
+    CALL SDCARD_PREINIT_BUS
     
     RET
 
@@ -85,7 +88,7 @@ FAT_SELECT_MIRROR_DCB:
     POP BC
     RET
 .exit:
-    LD A, '@'
+    LD A, (FAT_MIRROR_DCB + FAT_DRIVE_CONTROL.DRIVE_LETTER)
     OR A
     POP HL
     POP DE
@@ -130,11 +133,17 @@ FAT_MOUNT:
     CALL DISK_READ
     LD A, 0x91
     JP C, .error
-    ; check filesystem type
+    ; check filesystem type (accept FAT16: 0x04, 0x06, 0x0E)
     LD A, (FAT_BUFFER + FAT_MBR.PARTITION1.TYPE)
-    CP 0x06 ; check if partition type is FAT16
+    CP 0x06 ; FAT16 > 32MB
+    JP Z, .fsTypeOk
+    CP 0x04 ; FAT16 <= 32MB
+    JP Z, .fsTypeOk
+    CP 0x0E ; FAT16 LBA
+    JP Z, .fsTypeOk
     LD A, 0x92 ; error code for wrong file system
-    JP NZ, .error
+    JP .error
+.fsTypeOk:
     ; get LBA Start
     LD DE, (FAT_BUFFER + FAT_MBR.PARTITION1.BEGINING_LBA)
     LD BC, (FAT_BUFFER + FAT_MBR.PARTITION1.BEGINING_LBA + 2)
@@ -291,6 +300,8 @@ FAT_MOUNT:
 .continue:
     LD A, 0x01
     LD (IY + FAT_DRIVE_CONTROL.MOUNTED), A
+    LD A, 'X' ; force FAT_SELECT_MIRROR_DCB to refresh mirror from updated DCB
+    LD (FAT_MIRROR_DCB + FAT_DRIVE_CONTROL.DRIVE_LETTER), A
 
     LD A, 0x00
     OR A ; reset carry flag
@@ -302,6 +313,8 @@ FAT_MOUNT:
     PUSH AF
     LD A, 0x00
     LD (IY + FAT_DRIVE_CONTROL.MOUNTED), A
+    LD A, 'X' ; invalidate mirror DCB
+    LD (FAT_MIRROR_DCB + FAT_DRIVE_CONTROL.DRIVE_LETTER), A
     POP AF
 .selectError:
     SCF
@@ -370,11 +383,13 @@ FAT_GetNextCluster :
     LD A, (FAT_MIRROR_DCB + FAT_DRIVE_CONTROL.SDCARD_CS)
     LD BC, (FAT_TMP_DWORD +2)
     LD DE, (FAT_TMP_DWORD)
-    LD HL, FAT_BUFFER
+    LD HL, FAT_TABLE_BUFFER
  ;   CALL SDCARD_READ_BLOCK
     CALL DISK_READ
     POP BC
+    JP C, .error
 
+    LD HL, FAT_TABLE_BUFFER
     LD A, C ; index of the cluster in FAT sector
     ADD A ; Time 2 as cluster is word
     LD E, A
@@ -385,11 +400,14 @@ FAT_GetNextCluster :
     LD E, (HL)
     INC HL
     LD D, (HL)
-; verify if the result is 0xFFFF
+; verify if the result is End-of-Chain (0xFFF8..0xFFFF)
     LD A, D
-    AND E
     CP 0xFF
-    JP Z, .endOfChain
+    JP NZ, .notEndOfChain
+    LD A, E
+    CP 0xF8
+    JP NC, .endOfChain
+.notEndOfChain:
     LD A, 0x00
     OR A
     POP HL
@@ -417,6 +435,313 @@ FAT_ReadSector :
     LD HL, FAT_BUFFER
     CALL DISK_READ
     RET
+
+    IFNDEF FAT_READ_ONLY
+; Write FAT_BUFFER to sector BCDE
+; * the disk is the one in the mirror DCB
+; * Result : Success : carry flag reset
+; * Error : A = Error Code, Carry set
+FAT_WriteSector :
+    LD A, (FAT_MIRROR_DCB + FAT_DRIVE_CONTROL.SDCARD_CS)
+    LD HL, FAT_BUFFER
+    CALL DISK_WRITE
+    RET
+
+
+; ------------------------------------------------------
+; FAT_FindFreeCluster
+; Scans FAT1 via FAT_TABLE_BUFFER for the first free cluster (0x0000).
+; * Does NOT modify FAT_BUFFER.
+; * Output: DE = free cluster number (2..MAX_CLUSTER_NB), Carry clear
+;           Carry set on error (A = 0xA5 if disk full)
+; ------------------------------------------------------
+FAT_FindFreeCluster:
+    PUSH BC
+    PUSH HL
+    PUSH IX
+
+    ; Compute max valid cluster = min(MAX_CLUSTER_NB + 1, 0xFFF6) -> IX
+    LD HL, (FAT_MIRROR_DCB + FAT_DRIVE_CONTROL.MAX_CLUSTER_NB + 2)
+    LD A, H
+    OR L
+    JR NZ, .clampMax
+    LD HL, (FAT_MIRROR_DCB + FAT_DRIVE_CONTROL.MAX_CLUSTER_NB)
+    INC HL
+    LD A, H
+    CP 0xFF
+    JR NZ, .maxReady
+    LD A, L
+    CP 0xF7
+    JR C, .maxReady
+.clampMax:
+    LD HL, 0xFFF6
+.maxReady:
+    PUSH HL
+    POP IX ; IX = max valid cluster number
+
+    LD DE, 0x0002 ; D = FAT sector index (0..255), E = entry index (0..255)
+.readSector:
+    ; Check if DE > IX
+    PUSH IX
+    POP HL
+    OR A
+    SBC HL, DE
+    JP C, .diskFull
+
+    ; Read LBA_FAT1 + D into FAT_TABLE_BUFFER
+    PUSH DE
+    LD L, D
+    LD H, 0x00
+    LD BC, FAT_MIRROR_DCB + FAT_DRIVE_CONTROL.LBA_FAT1
+    LD DE, FAT_TMP_DWORD
+    CALL MATH_ADD_WORD_TO_DWORD
+    LD A, (FAT_MIRROR_DCB + FAT_DRIVE_CONTROL.SDCARD_CS)
+    LD BC, (FAT_TMP_DWORD + 2)
+    LD DE, (FAT_TMP_DWORD)
+    LD HL, FAT_TABLE_BUFFER
+    CALL DISK_READ
+    POP DE
+    JP C, .error
+
+    ; HL = FAT_TABLE_BUFFER + (E * 2)
+    LD L, E
+    LD H, 0x00
+    ADD HL, HL
+    LD BC, FAT_TABLE_BUFFER
+    ADD HL, BC
+
+.scanEntry:
+    ; Stop if DE > IX
+    PUSH HL
+    PUSH IX
+    POP HL
+    OR A
+    SBC HL, DE
+    POP HL
+    JP C, .diskFull
+
+    ; Check if 16-bit FAT entry == 0x0000
+    LD A, (HL)
+    INC HL
+    OR (HL)
+    INC HL
+    JR Z, .found
+
+    INC E
+    JR NZ, .scanEntry
+    INC D
+    JR NZ, .readSector
+
+.diskFull:
+    LD A, 0xA5 ; Disk full
+.error:
+    SCF
+    POP IX
+    POP HL
+    POP BC
+    RET
+.found:
+    XOR A ; Carry clear
+    POP IX
+    POP HL
+    POP BC
+    RET
+
+
+; ------------------------------------------------------
+; FAT_SetClusterEntry
+; Writes 16-bit value DE into cluster BC in BOTH FAT1 and FAT2.
+; * Uses FAT_TABLE_BUFFER (does NOT modify FAT_BUFFER).
+; * Input:  BC = cluster number (>= 2)
+;           DE = value (next cluster, 0xFFFF for EOC, or 0x0000 for free)
+; * Output: Carry clear on success, Carry set on error
+; ------------------------------------------------------
+FAT_SetClusterEntry:
+    PUSH BC
+    PUSH DE
+    PUSH HL
+
+    ; Reject cluster < 2
+    LD A, B
+    OR A
+    JR NZ, .validClust
+    LD A, C
+    CP 0x02
+    LD A, 0xA7
+    JP C, .error
+.validClust:
+    PUSH DE ; save value
+    PUSH BC ; save cluster number
+
+    ; Read LBA_FAT1 + B into FAT_TABLE_BUFFER
+    LD L, B
+    LD H, 0x00
+    LD BC, FAT_MIRROR_DCB + FAT_DRIVE_CONTROL.LBA_FAT1
+    LD DE, FAT_TMP_DWORD
+    CALL MATH_ADD_WORD_TO_DWORD
+    LD A, (FAT_MIRROR_DCB + FAT_DRIVE_CONTROL.SDCARD_CS)
+    LD BC, (FAT_TMP_DWORD + 2)
+    LD DE, (FAT_TMP_DWORD)
+    LD HL, FAT_TABLE_BUFFER
+    CALL DISK_READ
+    POP BC ; BC = cluster number
+    POP DE ; DE = value to write
+    JP C, .error
+
+    ; Patch 16-bit entry at FAT_TABLE_BUFFER + (C * 2)
+    PUSH BC
+    LD L, C
+    LD H, 0x00
+    ADD HL, HL
+    LD BC, FAT_TABLE_BUFFER
+    ADD HL, BC
+    LD (HL), E
+    INC HL
+    LD (HL), D
+    POP BC ; B = sector offset
+
+    ; Write updated sector to FAT1 (FAT_TMP_DWORD still holds LBA_FAT1 + B)
+    PUSH BC
+    LD A, (FAT_MIRROR_DCB + FAT_DRIVE_CONTROL.SDCARD_CS)
+    LD BC, (FAT_TMP_DWORD + 2)
+    LD DE, (FAT_TMP_DWORD)
+    LD HL, FAT_TABLE_BUFFER
+    CALL DISK_WRITE
+    POP BC
+    JP C, .error
+
+    ; Write updated sector to FAT2 (LBA_FAT2 + B)
+    LD L, B
+    LD H, 0x00
+    LD BC, FAT_MIRROR_DCB + FAT_DRIVE_CONTROL.LBA_FAT2
+    LD DE, FAT_TMP_DWORD
+    CALL MATH_ADD_WORD_TO_DWORD
+    LD A, (FAT_MIRROR_DCB + FAT_DRIVE_CONTROL.SDCARD_CS)
+    LD BC, (FAT_TMP_DWORD + 2)
+    LD DE, (FAT_TMP_DWORD)
+    LD HL, FAT_TABLE_BUFFER
+    CALL DISK_WRITE
+    JP C, .error
+
+    XOR A ; Carry clear
+    POP HL
+    POP DE
+    POP BC
+    RET
+.error:
+    SCF
+    POP HL
+    POP DE
+    POP BC
+    RET
+
+
+; ------------------------------------------------------
+; FAT_FreeClusterChain
+; Frees all clusters in a chain starting at BC (sets to 0x0000 in FAT1 & FAT2).
+; * Uses FAT_TABLE_BUFFER (does NOT modify FAT_BUFFER).
+; * Input:  BC = starting cluster (0 or 1 is a safe no-op)
+; * Output: Carry clear on success, Carry set on error
+; ------------------------------------------------------
+FAT_FreeClusterChain:
+    PUSH BC
+    PUSH DE
+    PUSH HL
+.loop:
+    LD A, B
+    OR A
+    JR NZ, .valid
+    LD A, C
+    CP 0x02
+    JR C, .done
+.valid:
+    CALL FAT_GetNextCluster ; DE = next cluster, A = 0xFF if EOC
+    JP C, .error
+    PUSH AF ; save EOC flag
+    PUSH DE ; save next cluster
+    LD DE, 0x0000
+    CALL FAT_SetClusterEntry
+    POP DE ; next cluster
+    POP HL ; H = saved A (EOC flag)
+    JP C, .error
+    LD A, H
+    CP 0xFF
+    JR Z, .done
+    LD A, D
+    OR E
+    JR Z, .done ; guard against 0x0000 link
+    LD B, D
+    LD C, E
+    JR .loop
+.done:
+    XOR A ; Carry clear
+    POP HL
+    POP DE
+    POP BC
+    RET
+.error:
+    SCF
+    POP HL
+    POP DE
+    POP BC
+    RET
+
+
+; ------------------------------------------------------
+; FAT_ZeroCluster
+; Zeroes all SPC sectors of cluster HL on disk.
+; * Clobbers FAT_BUFFER (fills with 0x00).
+; * Input:  HL = cluster number (>= 2)
+; * Output: Carry clear on success, Carry set on error
+; ------------------------------------------------------
+FAT_ZeroCluster:
+    PUSH BC
+    PUSH DE
+    PUSH HL
+
+    ; Get starting LBA in BCDE
+    CALL FAT_GetLBAfromCluster
+    LD (FAT_TMP_DWORD), DE
+    LD (FAT_TMP_DWORD + 2), BC
+
+    ; Fill FAT_BUFFER with 512 bytes of 0x00
+    LD HL, FAT_BUFFER
+    LD DE, FAT_BUFFER + 1
+    LD BC, 511
+    LD (HL), 0x00
+    LDIR
+
+    LD A, (FAT_MIRROR_DCB + FAT_DRIVE_CONTROL.SPC)
+.zeroLoop:
+    PUSH AF
+    LD DE, (FAT_TMP_DWORD)
+    LD BC, (FAT_TMP_DWORD + 2)
+    CALL FAT_WriteSector
+    JP C, .errorPop
+
+    ; Increment FAT_TMP_DWORD by 1
+    LD BC, FAT_TMP_DWORD
+    LD DE, FAT_TMP_DWORD
+    LD HL, 0x0001
+    CALL MATH_ADD_WORD_TO_DWORD
+
+    POP AF
+    DEC A
+    JR NZ, .zeroLoop
+
+    XOR A ; Carry clear
+    POP HL
+    POP DE
+    POP BC
+    RET
+.errorPop:
+    POP AF
+    SCF
+    POP HL
+    POP DE
+    POP BC
+    RET
+    ENDIF ; FAT_READ_ONLY
 
 
 ; Get a SPC value (power of 2) in A, return the bit number for shift in A

@@ -12,17 +12,29 @@
     INCLUDE "./lib/stdio.asm"
     INCLUDE "./lib/string.asm"
 
-SDCARD_BUFFER  EQU 0x7000
+SDCARD_BUFFER  EQU 0x8000
 
 SDCARD_WORKSPACE:
     BLOCK 0x100, 0x00
+SAVED_STDIO_SELECT:
+    DB 0x00
 
 Main:
-    LD A, 0x33
-    LD (0xc0c5), A
+    ; Save original STDIO stream configuration to restore on exit
+    LD A, (STDIO_STREAM_SELECT)
+    LD (SAVED_STDIO_SELECT), A
+    LD A, STREAM_OUT_VDP | STREAM_OUT_SERIAL | STREAM_IN_KEYBOARD | STREAM_IN_SERIAL
+    LD (STDIO_STREAM_SELECT), A
     
     CALL FAT_BOOT_INIT_DCBs
     CALL FAT_CMD_INIT_DRIVES
+
+    ; Auto-mount C: on startup (non-fatal if no card in C:)
+    LD DE, SDCARD_Init1_MSG
+    CALL SDCARD_MsgPrint
+    LD A, 'C'
+    CALL FAT_MOUNT
+    CALL SDCARD_CodePrint
 
 ;     LD DE, SDCARD_Init1_MSG
 ;     CALL SDCARD_MsgPrint
@@ -50,6 +62,8 @@ Main:
 
 .loop:
     LD HL, (CURSOR_IDX)
+    LD A, (SHELL_DRIVE_LETTER)
+    CALL PutC
     LD A, '>'
     CALL PutC
     CALL LineEdit_Init
@@ -60,6 +74,13 @@ Main:
     LD (CURSOR_IDX), HL
 
     LD DE, LINE_EDIT_BUFFER_ADDRESS
+    ; Check for drive switch command "B:" / "C:" (case-insensitive)
+    INC DE
+    LD A, (DE)
+    CP ':'
+    DEC DE
+    JP Z, .switchDrive
+
     LD A, (DE)
     CP '~'
     JP Z, .exit
@@ -69,6 +90,22 @@ Main:
     JP Z, .cd
     CP 'm'
     JP Z, .mount
+    CP 't'
+    JP Z, .cat
+    CP 'r'
+    JP Z, .load
+    CP 'x'
+    JP Z, .run
+    CP 'w'
+    JP Z, .write
+    CP 'd'
+    JP Z, .rm
+    CP 'k'
+    JP Z, .mkdir
+    CP 'p'
+    JP Z, .rmdir
+    CP 'y'
+    JP Z, .cp
     JP .loop
 .ls:
     INC DE
@@ -80,6 +117,69 @@ Main:
     LD HL, SDCARD_BUFFER
     CALL FAT_CMD_CD
     JP .print_result
+.cat:
+    INC DE
+    CALL FAT_CMD_CAT
+    JP .loop
+.load:
+    INC DE
+    CALL FAT_CMD_LOAD
+    JP .loop
+.run:
+    INC DE
+    CALL FAT_CMD_RUN
+    JP .loop
+.write:
+    INC DE
+    CALL FAT_CMD_WRITE
+    JP .loop
+.rm:
+    INC DE
+    CALL FAT_CMD_RM
+    JP .loop
+.mkdir:
+    INC DE
+    CALL FAT_CMD_MKDIR
+    JP .loop
+.rmdir:
+    INC DE
+    CALL FAT_CMD_RMDIR
+    JP .loop
+.cp:
+    INC DE
+    CALL FAT_CMD_CP
+    JP .loop
+.switchDrive:
+    LD A, (DE)
+    CP 'a'
+    JR C, .swUpper
+    CP '{'
+    JR NC, .swUpper
+    AND 0xDF
+.swUpper:
+    LD B, A ; save target drive letter
+    CALL FAT_SELECT_MIRROR_DCB
+    JP C, .loop
+    LD A, (FAT_MIRROR_DCB + FAT_DRIVE_CONTROL.MOUNTED)
+    OR A
+    JR NZ, .swActivate
+    ; Not mounted yet: auto-mount before switching
+    PUSH BC
+    LD DE, SDCARD_Init1_MSG
+    CALL SDCARD_MsgPrint
+    POP BC
+    LD A, B
+    CALL FAT_MOUNT
+    PUSH AF
+    CALL SDCARD_CodePrint
+    POP AF
+    JP C, .loop ; mount failed: stay on previous drive
+.swActivate:
+    LD A, B
+    CALL FAT_CMD_SET_DRIVE_PARAMS
+    JP C, .loop
+    LD (SHELL_DRIVE_LETTER), A
+    JP .loop
 .print_result
     LD DE, SDCARD_BUFFER
     CALL SDCARD_MsgPrintLN
@@ -95,9 +195,10 @@ Main:
 ;    JP C, .initError
     CALL SDCARD_CodePrint
     JP .loop
-.exit
-    LD A, 0x11
-    LD (0xc0c5), A
+.exit:
+    ; Restore original STDIO stream configuration
+    LD A, (SAVED_STDIO_SELECT)
+    LD (STDIO_STREAM_SELECT), A
     RET
 .error:
     CALL SDCARD_ErrorMsgPrint

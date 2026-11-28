@@ -195,6 +195,12 @@ FATtools_CanonicalizePath:
     INC HL
 .copyRelativePathLoop:
     LD A, (DE)
+    CP 'a'
+    JR C, .copyChar
+    CP '{'
+    JR NC, .copyChar
+    AND 0xDF
+.copyChar:
     LD (HL), A
     CP 0x00
     JP Z, .normalizePath

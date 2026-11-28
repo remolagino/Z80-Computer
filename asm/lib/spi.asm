@@ -10,7 +10,7 @@
     INCLUDE "PIO.inc"
 
 
-PIO_PORT_CFG EQU 0x87 ; MISO in, MOSI out, SCLK out, CS out, RTClk I2C in
+SPI_PIO_PORT_CFG EQU 0x87 ; MISO in, MOSI out, SCLK out, CS out, RTClk I2C in
 SPI_MISO_BIT EQU 7 ; MISO bit position
 SPI_MOSI_BIT EQU 6 ; MOSI bit position
 SPI_SCLK_BIT EQU 5 ; SCLK bit position
@@ -23,7 +23,7 @@ SPI_Init: ; Init PIO for SPI on Port B - use A
 
     LD A, PIO_MODE3_CONTROL ; Set mode 3 Control
     OUT (PIO_CTRL_B), A
-    LD A, PIO_PORT_CFG; set MISO as input
+    LD A, SPI_PIO_PORT_CFG; set MISO as input
     OUT (PIO_CTRL_B), A
     LD A, 0x03 ; No interrupt, no mask
     OUT (PIO_CTRL_B), A

@@ -61,7 +61,19 @@ PIO_MEMORY_END EQU PIO_PORT_B_STATUS + 1
 ; ======== FS API ===========
 FS_CONTEXT EQU PIO_MEMORY_END
 FS_FILENAME_PREP EQU FS_CONTEXT + FS_STRUCT ; need 12 chars
-FSAPI_END EQU FS_FILENAME_PREP + 0x10
+FS_FILE_HANDLE EQU FS_FILENAME_PREP + 0x10
+FS_RD_REQ EQU FS_FILE_HANDLE + FS_FILE       ; 2B: remaining requested bytes (read/write)
+FS_RD_TOTAL EQU FS_RD_REQ + 2                ; 2B: total bytes transferred (read/write)
+FS_RD_DEST EQU FS_RD_TOTAL + 2               ; 2B: current RAM pointer (dest/src)
+FS_RD_CHUNK EQU FS_RD_DEST + 2               ; 2B: current LDIR chunk size (1..512)
+FS_TMP_PARENT_CLUST EQU FS_RD_CHUNK + 2      ; 2B: parent dir cluster (create/mkdir/rmdir)
+FS_TMP_LEAF_PTR EQU FS_TMP_PARENT_CLUST + 2  ; 2B: pointer to leaf filename token
+FS_TMP_NEW_CLUST EQU FS_TMP_LEAF_PTR + 2     ; 2B: newly allocated cluster
+FS_TMP_DIR_SECTOR EQU FS_TMP_NEW_CLUST + 2   ; 4B: saved dir entry LBA
+FS_TMP_DIR_IDX EQU FS_TMP_DIR_SECTOR + 4     ; 1B: saved dir entry index (0..15)
+FS_TMP_TARGET_CLUST EQU FS_TMP_DIR_IDX + 1   ; 2B: saved target cluster (delete/rmdir)
+FS_FILE_HANDLE_2 EQU FS_TMP_TARGET_CLUST + 2 ; secondary file handle for streaming copy
+FSAPI_END EQU FS_FILE_HANDLE_2 + FS_FILE
 
 ; ====== FAT 16 ========
 FAT_RAM_START EQU FSAPI_END
@@ -70,11 +82,33 @@ FAT_DCB_C EQU FAT_DCB_B + FAT_DRIVE_CONTROL
 FAT_MIRROR_DCB EQU FAT_DCB_C + FAT_DRIVE_CONTROL
 
 FAT_TMP_DWORD EQU FAT_MIRROR_DCB + FAT_DRIVE_CONTROL
-FAT_BUFFER EQU FAT_TMP_DWORD + 4 ; 0x200 - size of sector
-FAT_END EQU FAT_BUFFER + 0x200
+FAT_BUFFER EQU FAT_TMP_DWORD + 4 ; 0x200 - size of data/dir sector
+FAT_TABLE_BUFFER EQU FAT_BUFFER + 0x200 ; 0x200 - dedicated FAT table sector buffer
+FAT_END EQU FAT_TABLE_BUFFER + 0x200
+
+; ====== FAT SHELL CMD (Slot 3 RAM) ========
+SHELL_DRIVE_LETTER EQU FAT_END                        ; 1B
+SHELL_CURRENT_DIR_C EQU SHELL_DRIVE_LETTER + 1        ; 2B
+SHELL_CURRENT_DIR_B EQU SHELL_CURRENT_DIR_C + 2       ; 2B
+SHELL_CURRENT_DIR_ADDR EQU SHELL_CURRENT_DIR_B + 2    ; 2B
+SHELL_START_PATH_C EQU SHELL_CURRENT_DIR_ADDR + 2     ; 1B (0x00 sentinel)
+SHELL_CANONICAL_PATH_C EQU SHELL_START_PATH_C + 1     ; 256B
+SHELL_START_PATH_B EQU SHELL_CANONICAL_PATH_C + 0x100 ; 1B (0x00 sentinel)
+SHELL_CANONICAL_PATH_B EQU SHELL_START_PATH_B + 1     ; 256B
+SHELL_CANONICAL_PATH_ADDR EQU SHELL_CANONICAL_PATH_B + 0x100 ; 2B
+SHELL_CMD_PARAM_ADDR EQU SHELL_CANONICAL_PATH_ADDR + 2 ; 2B
+SHELL_OUT_ADDR EQU SHELL_CMD_PARAM_ADDR + 2           ; 2B
+SHELL_WRITE_LEN EQU SHELL_OUT_ADDR + 2                ; 2B (for FAT_CMD_WRITE)
+SHELL_TMPBCD EQU SHELL_WRITE_LEN + 2                  ; 5B
+SHELL_TMP_STRING EQU SHELL_TMPBCD + 5                 ; 256B
+SHELL_CP_LEAF EQU SHELL_TMP_STRING + 0x100            ; 64B: leaf filename for cp (supports long A: names)
+SHELL_CP_DST_DIR EQU SHELL_CP_LEAF + 64               ; 2B: target dir cluster for cp
+SHELL_CP_FLAG EQU SHELL_CP_DST_DIR + 2                ; 1B: first-chunk reload flag
+SERFS_REM_SIZE EQU SHELL_CP_FLAG + 1                  ; 4B: remaining byte count for SerFS get
+FAT_CMD_RAM_END EQU SERFS_REM_SIZE + 4
 
 ; ======= Working Memory =======
-WORKING_MEMORY_START EQU FAT_END ; start of working memory
+WORKING_MEMORY_START EQU FAT_CMD_RAM_END ; start of working memory
 
     ENDIF ; __MONITOR_INC__
     

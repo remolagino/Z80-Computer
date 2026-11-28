@@ -31,7 +31,8 @@ VGM_YM3812_RAW_WRITE:
     ; 1. Output Register Address
     OUT     (YM_PORT_ADDR), A
 
-    ; 2. Delay ~3.3 µs (at 10 MHz = 33 clock cycles)
+    ; 2. Delay >= 3.35 us (12 OPL2 cycles @ 3.579545 MHz = 34 T-states @ 10 MHz)
+    ; 11 NOPs (44T) + LD A, C (4T) + OUT (11T) = 59 T-states (5.9 us)
     NOP
     NOP
     NOP
@@ -48,10 +49,10 @@ VGM_YM3812_RAW_WRITE:
     LD      A, C
     OUT     (YM_PORT_DATA), A
 
-    ; 4. Delay ~23 µs (at 10 MHz = 230 clock cycles)
-    ; DJNZ loop: 16 cycles per iteration when branching.
-    ; 15 * 16 = 240 cycles.
-    LD      B, 15
+    ; 4. Delay >= 23.47 us (84 OPL2 cycles @ 3.579545 MHz = 235 T-states @ 10 MHz)
+    ; Z80 DJNZ = 13 T-states (taken), 8 T-states (final).
+    ; LD B, 20 (7T) + 19*13 (247T) + 8T = 262 T-states (26.2 us).
+    LD      B, 20
 .ym_wait:
     DJNZ    .ym_wait
 
@@ -87,7 +88,7 @@ VGM_YM3812_WRITE:
 ; Low-level direct write to Philips SAA1099 hardware.
 ; Does NOT update shadow registers.
 ; Input:
-;   A = Register address (0x00 - 0x1C)
+;   A = Register address (0x00 - 0x1F)
 ;   C = Data value
 ; Destroys:
 ;   None
@@ -106,21 +107,32 @@ VGM_SAA1099_RAW_WRITE:
 
 ; ------------------------------------------------------------------------------
 ; VGM_SAA1099_WRITE
-; Normal stream write to Philips SAA1099: updates shadow register cache,
-; then writes to hardware.
+; Normal stream write to Philips SAA1099: filters out chip #2 writes (bit 7 = 1
+; in dual-SAA1099 VGM streams), updates 32-byte shadow cache, then writes to HW.
+; Input:
+;   A = Register address (bit 7 = chip select, bits 4..0 = register 0x00..0x1F)
+;   C = Data value
+; Destroys:
+;   None
 ; ------------------------------------------------------------------------------
 VGM_SAA1099_WRITE:
+    BIT     7, A
+    RET     NZ                          ; Ignore 2nd SAA1099 chip on single-chip HW
+
+    PUSH    AF
     PUSH    HL
     PUSH    DE
+    AND     0x1F                        ; Clamp to 0x00..0x1F (32-byte shadow bounds)
     LD      HL, SAA1099_REG_SHADOW
     LD      E, A
     LD      D, 0
     ADD     HL, DE
     LD      (HL), C                     ; Save copy in shadow memory
+    CALL    VGM_SAA1099_RAW_WRITE
     POP     DE
     POP     HL
-
-    JP      VGM_SAA1099_RAW_WRITE
+    POP     AF
+    RET
 
 ; ------------------------------------------------------------------------------
 ; VGM_SILENCE_ALL
@@ -147,10 +159,10 @@ VGM_SILENCE_ALL:
     LDIR
 
     ; --- 1. Reset YM3812 (OPL2) Hardware ---
-    ; Enable waveform control (register 0x01 = 0x20)
+    ; Enable waveform control (register 0x01 = 0x20, keep shadow synced)
     LD      A, 0x01
     LD      C, 0x20
-    CALL    VGM_YM3812_RAW_WRITE
+    CALL    VGM_YM3812_WRITE
 
     ; Clear rhythm mode & timers (register 0xBD = 0x00)
     LD      A, 0xBD
@@ -189,7 +201,7 @@ VGM_SILENCE_ALL:
     LD      C, 0x00
     CALL    VGM_SAA1099_RAW_WRITE
 
-    ; Disable envelopes
+    ; Disable envelopes & frequency enable
     LD      A, 0x14
     LD      C, 0x00
     CALL    VGM_SAA1099_RAW_WRITE
@@ -197,10 +209,10 @@ VGM_SILENCE_ALL:
     LD      C, 0x00
     CALL    VGM_SAA1099_RAW_WRITE
 
-    ; Re-enable SAA1099 sound generator in silent state
+    ; Re-enable SAA1099 sound generator in silent state (update shadow too)
     LD      A, 0x1C
     LD      C, 0x01
-    CALL    VGM_SAA1099_RAW_WRITE
+    CALL    VGM_SAA1099_WRITE
 
     POP     HL
     POP     DE
@@ -268,9 +280,11 @@ VGM_PAUSE_AUDIO:
 
 ; ------------------------------------------------------------------------------
 ; VGM_RESUME_AUDIO
-; Restores audio playback by rewriting registers from shadow memory.
-; Instrument voices (0x20..0x35, 0x60..0x95, 0xC0..0xC8, 0xE0..0xF5) are untouched,
-; so restoring frequencies, volumes, and Key-On bits cleanly restarts playback.
+; Restores audio playback cleanly from shadow memory.
+; Restores frequencies and Total Level (volume) while keeping Key-On bits
+; cleared so previously decayed notes & drums do NOT falsely re-trigger.
+; All instrument voice parameters (0x20..0x35, 0x60..0x95, 0xC0..0xC8, 0xE0..0xF5)
+; remain intact in hardware so incoming notes resume cleanly.
 ; ------------------------------------------------------------------------------
 VGM_RESUME_AUDIO:
     PUSH    AF
@@ -294,7 +308,7 @@ VGM_RESUME_AUDIO:
     CP      0xA9
     JR      NZ, .ym_res_fnum
 
-    ; 1b. Restore Total Level (registers 0x40 - 0x55)
+    ; 1b. Restore Total Level & KSL (registers 0x40 - 0x55)
     LD      A, 0x40
 .ym_res_tl:
     PUSH    AF
@@ -309,7 +323,8 @@ VGM_RESUME_AUDIO:
     CP      0x56
     JR      NZ, .ym_res_tl
 
-    ; 1c. Restore Key-On and Octave / F-Num high (registers 0xB0 - 0xB8)
+    ; 1c. Restore Octave / F-Num high (0xB0 - 0xB8) with Key-On KEPT 0
+    ;     (prevents simultaneous re-triggering of already-decayed notes)
     LD      A, 0xB0
 .ym_res_kon:
     PUSH    AF
@@ -317,21 +332,24 @@ VGM_RESUME_AUDIO:
     LD      E, A
     LD      D, 0
     ADD     HL, DE
-    LD      C, (HL)
+    LD      A, (HL)
+    AND     0xDF                        ; Keep Key-On bit 5 cleared
+    LD      C, A
     POP     AF
     CALL    VGM_YM3812_RAW_WRITE
     INC     A
     CP      0xB9
     JR      NZ, .ym_res_kon
 
-    ; 1d. Restore Rhythm Register (0xBD)
-    LD      A, 0xBD
+    ; 1d. Restore Rhythm Register (0xBD) with drum triggers KEPT 0
     LD      HL, YM3812_REG_SHADOW + 0xBD
-    LD      C, (HL)
+    LD      A, (HL)
+    AND     0xE0                        ; Keep rhythm mode enable, clear drum keys
+    LD      C, A
+    LD      A, 0xBD
     CALL    VGM_YM3812_RAW_WRITE
 
     ; --- 2. Restore Philips SAA1099 ---
-    LD      A, 0x1C
     LD      HL, SAA1099_REG_SHADOW + 0x1C
     LD      C, (HL)
     LD      A, C

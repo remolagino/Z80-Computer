@@ -97,5 +97,21 @@ CURR_SECTOR_IDX BYTE
 CURR_ENTRY_IDX BYTE
     ENDS
 
+    STRUCT FS_FILE
+DRIVE           BYTE    ; Drive letter ('B' or 'C')
+OPEN            BYTE    ; 0 = closed, 1 = open
+MODE            BYTE    ; 0 = read, 1 = write
+DIRTY           BYTE    ; 0 = clean, 1 = FAT_BUFFER has unflushed write data
+START_CLUSTER   WORD    ; First cluster of file
+CURR_CLUSTER    WORD    ; Current cluster being read/written
+CURR_SECTOR     DWORD   ; Current LBA sector
+CURR_SECTOR_IDX BYTE    ; Remaining sectors in current cluster (1..SPC)
+SECTOR_OFFSET   WORD    ; Current byte offset inside FAT_BUFFER (0..512)
+FILE_SIZE       DWORD   ; Total file size in bytes
+BYTES_REMAINING DWORD   ; Remaining bytes to read
+DIR_SECTOR      DWORD   ; LBA of directory entry (for write/close)
+DIR_ENTRY_IDX   BYTE    ; Index (0..15) in directory sector (for write/close)
+    ENDS
+
 
     ENDIF

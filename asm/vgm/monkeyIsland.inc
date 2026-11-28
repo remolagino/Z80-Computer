@@ -1,9 +1,13 @@
 ; ==============================================================================
 ; VGM Data generated from: monkeyIsland.vgz
+; Tune Title: Main Theme Version (EGA Demo)
 ; Size: 10242 bytes (truncated from original 20,789 bytes to fit Z80 RAM)
 ; End of Data Flag : 0x66 verified at offset 0x2801
 ; EoF Header Size  : 10238 bytes (0x27FE)
 ; ==============================================================================
+
+VGM_TUNE_NAME:
+    DB "Monkey Island Main Theme", 0x00
 
 VGM_DATA_STREAM:
     DB 0x56, 0x67, 0x6D, 0x20, 0xFE, 0x27, 0x00, 0x00, 0x51, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00

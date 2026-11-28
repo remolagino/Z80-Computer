@@ -100,6 +100,7 @@ DISK_WRITE:
 ;  * Result : Success : A= Drive Letter, carry flag reset
 ;  * Error : A = Error Code, Carry set
 ; =============================================================================
+    IFNDEF MONITOR_ROM_COMPACT
 DISK_STATUS:
     PUSH BC
     PUSH AF
@@ -142,4 +143,5 @@ DISK_Select_Hardware:
     RET
 
 
+    ENDIF ; MONITOR_ROM_COMPACT
     ENDIF

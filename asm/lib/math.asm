@@ -184,6 +184,7 @@ MATH_SHIFT_RIGHT_DWORD_BY_N:
     POP BC
     RET
 
+    IFNDEF MONITOR_ROM_COMPACT
 ; Format a DWORD in (BC) as printable string in (DE) (10 char long + 0x00)
 MATH_DWORD_TO_STRING
     PUSH AF
@@ -237,6 +238,7 @@ MATH_WORD_TO_STRING
     POP BC
     POP AF
     RET
+    ENDIF ; MONITOR_ROM_COMPACT
 
 
     ENDIF

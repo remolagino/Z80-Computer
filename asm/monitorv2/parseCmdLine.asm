@@ -12,10 +12,6 @@
     include "../lib/serial.asm"
 
 
-START_PARSE_MSG:
-    DB "Parsing cmd : ", 0x00
-TOKEN_MSG:
-    DB "Parsing token : ", 0x00
 ; Parse the command line given in (HL) - compare with the command list in (BC)
 ; - Results : - zero flag set if match found, flag is NZ if no match found
 ;           - jump to address of the command (in HL)
@@ -72,12 +68,12 @@ ParseAndExecCommand:
 .nextTokenSkipAdress:
     LD H, D ; set HL at beginning of command line
     LD L, E ; set HL at beginning of command line
-    INC BC
-    LD A, (BC); check if end of list
+    INC BC ; skip 0x00 token terminator
+    INC BC ; skip handler address LSB
+    INC BC ; skip handler address MSB
+    LD A, (BC) ; check if end of list
     CP 0xFF ; token end-of-list marker
     JR Z, .noMatch
-    INC BC
-    INC BC ; skip the address after the token
     JP .checkNewToken
 .noMatch:
     CP 0x00 ; unset the zero flag (A contains 0xFF)

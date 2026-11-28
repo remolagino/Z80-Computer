@@ -36,6 +36,7 @@ DBDAB_bin2dec_byte:
     POP AF
     RET
 
+    IFNDEF DBDAB_MINIMAL
 ; Convert a binary byte to packed BCD
 ; * byte in A
 ; * result in DE - uses 2 bytes 
@@ -104,6 +105,7 @@ DBDAB_bin2dec_word:
     POP BC
     POP AF
     RET
+    ENDIF ; DBDAB_MINIMAL
 
 
 ; Convert a binary dword to packed BCD
@@ -254,6 +256,7 @@ RemoveLeadingZeros:
     RET
 
 
+    IFNDEF DBDAB_MINIMAL
 ; take A bytes of the BCD number in (HL) and prepare 
 ; a non null-terminated string in (DE). 
 ; (DE) at end on string for further concatenate
@@ -446,6 +449,7 @@ DBDAB_DwordCompactPrintable:
     POP HL
 ;    POP DE
     RET
+    ENDIF ; DBDAB_MINIMAL
     
 
 

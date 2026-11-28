@@ -1,4 +1,5 @@
 import serial
+import shutil
 import time
 from pathlib import Path
 from datetime import datetime
@@ -55,11 +56,17 @@ def main():
             send_line(f"Répertoire courant : {dir.as_posix()}")
         elif cmd == "setclk":
             set_clk()
+        elif cmd == "cp":
+            cp(dir, arg)
+        elif cmd == "get":
+            get_file(dir, arg)
+            continue  # get_file sends its own EOT
+        elif cmd == "put":
+            put_file(dir, arg)
+            continue  # put_file sends its own EOT
         else:
             send_Nack()
-#            time.sleep(0.001)
             send_line(f"Commande inconnue : {cmd}")
-#        time.sleep(0.1)
         send_eot()
         # Ajoute "load", "save", etc. ici
 
@@ -163,6 +170,127 @@ def ls(dir, arg):
         else:
             send_line(f"<OTH>\t\t{entry.name}")
     return
+
+
+def cp(dir, arg):
+    parts = arg.split()
+    if len(parts) < 2:
+        send_line("Usage: cp <src> <dst>")
+        return
+    src = Path(dir, parts[0])
+    dst = Path(dir, parts[1])
+    if not src.is_file():
+        send_line(f"Not Found : {parts[0]}")
+        return
+    if dst.is_dir():
+        dst = dst / src.name
+    if src.resolve() == dst.resolve():
+        send_line("Same file")
+        return
+    try:
+        shutil.copy2(src, dst)
+        send_line("OK")
+    except Exception as e:
+        send_line(f"Copy error: {e}")
+
+
+def get_file(dir, arg):
+    """Stream a file from PC (A:) to Z80 in 512-byte ACK-paced chunks."""
+    file_path = Path(dir, arg)
+    if not file_path.is_file():
+        send_Nack()
+        send_line(f"Not Found : {arg}")
+        send_eot()
+        return
+
+    size = file_path.stat().st_size
+    print(f"GET {file_path} ({size} bytes)")
+    send_ack()
+    ser.write(size.to_bytes(4, 'little'))
+    ser.flush()
+
+    with open(file_path, "rb") as f:
+        remaining = size
+        sent = 0
+        while remaining > 0:
+            # Wait up to 15s for Z80 ACK (SD cluster allocation/write can take >1s)
+            ack = b''
+            deadline = time.time() + 15.0
+            while not ack and time.time() < deadline:
+                ack = ser.read(1)
+            if ack != b'\x06':
+                print(f"GET aborted at {sent}/{size} bytes (expected ACK, got {ack!r})")
+                send_eot()
+                return
+            chunk = f.read(min(remaining, 512))
+            if not chunk:
+                break
+            ser.write(chunk)
+            ser.flush()
+            remaining -= len(chunk)
+            sent += len(chunk)
+
+    send_eot()
+    print(f"GET complete ({sent} bytes)")
+
+
+def put_file(dir, arg):
+    """Receive a file from Z80 to PC (A:) in 512-byte ACK-paced chunks."""
+    parts = arg.split()
+    if len(parts) < 2:
+        send_Nack()
+        send_line("Usage: put <dst> <hex_size>")
+        send_eot()
+        return
+    dst_name = parts[0]
+    try:
+        size = int(parts[1], 16)
+    except ValueError:
+        send_Nack()
+        send_line("Invalid size")
+        send_eot()
+        return
+
+    file_path = Path(dir, dst_name)
+    if file_path.is_dir():
+        send_Nack()
+        send_line("Is a directory")
+        send_eot()
+        return
+
+    try:
+        f = open(file_path, "wb")
+    except Exception as e:
+        send_Nack()
+        send_line(f"Open error: {e}")
+        send_eot()
+        return
+
+    print(f"PUT {file_path} ({size} bytes)")
+    send_ack()
+    remaining = size
+    try:
+        while remaining > 0:
+            want = min(remaining, 512)
+            buf = bytearray()
+            deadline = time.time() + 10.0
+            while len(buf) < want and time.time() < deadline:
+                data = ser.read(want - len(buf))
+                if data:
+                    buf.extend(data)
+            if len(buf) < want:
+                print(f"PUT timeout ({len(buf)}/{want})")
+                send_Nack()
+                send_eot()
+                return
+            f.write(buf)
+            remaining -= want
+            send_ack()
+    finally:
+        f.close()
+
+    send_eot()
+    print("PUT complete")
 
 if __name__ == "__main__":
     main()

@@ -241,27 +241,36 @@ ReceiveChar_B:     ; Wait for a character on Port B to be received (stored in A)
     IN A, (SIO_DATA_B)         ; Read character
     RET
 
-ReceiveChar_B_TO_:     ; Wait for a character on Port B to be received (stored in A) TimeOut NZ
+ReceiveChar_B_TO_:     ; Wait for char on Port B (~1.86s timeout @ 10MHz).
+                       ; Output: C=0, Z=1, A=char on success; C=1, NZ on timeout.
     PUSH BC
-    LD BC, 0xFFF0
+    PUSH DE
+    LD D, 4
+.outer:
+    LD BC, 0xFFFF
 .wait:
     LD A, B
     OR C
-    JP Z, .timeOut
+    JR Z, .nextOuter
     DEC BC
     LD A, 0
     OUT (SIO_CTRL_B), A        ; RR0
     IN A, (SIO_CTRL_B)
-    BIT 0, A             ; RX char available ?
-    JP Z, .wait
+    BIT 0, A                   ; RX char available ?
+    JR Z, .wait
 
-    XOR A ; set Z flag
-    IN A, (SIO_DATA_B)         ; Read character
+    XOR A                      ; Z=1, C=0
+    IN A, (SIO_DATA_B)         ; Read character (preserves flags)
+    POP DE
     POP BC
     RET
-.timeOut:
-    LD A, 0x01   
-    OR A ; set NZ flag
+.nextOuter:
+    DEC D
+    JR NZ, .outer
+    LD A, 0x01
+    OR A                       ; NZ
+    SCF                        ; C=1 (timeout)
+    POP DE
     POP BC
     RET
     ENDIF
