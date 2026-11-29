@@ -54,9 +54,11 @@ MONITORV2_START_ADDRESS  EQU 0x0000
 ; Interrupt Mode 1 Management
     DS MONITORV2_START_ADDRESS + 0x0038 - $
     ORG MONITORV2_START_ADDRESS + 0x0038
-; Jump to the interruption vector in RAM
+; Jump to the interruption vector in RAM while preserving ALL registers (incl. HL!)
+    PUSH HL
     LD HL, (INTERRUPT_VECTOR)
-    JP (HL)
+    EX (SP), HL
+    RET
 DEFAULT_INTERRUPT_VECTOR:
     LD HL, DEFAULT_INTERRUPT_VECTOR_MSG
     CALL PrintString
@@ -108,9 +110,10 @@ Main:
     LD A, 0x00
     LD (STDIO_DEAD_KEY), A
 
-    ; Map ROM Bank 1 into Page 2 ($8000) to run VDP_T2_Init & load 2.6 KB font
+    ; Map ROM Bank 1 into Page 2 ($8000) to run Boot Splash + VDP_T2_Init & load font
     LD A, 0x01 OR MMU_ROM_SELECT
     OUT (MMU_PAGE2_SET), A
+    CALL BOOT_SPLASH
     CALL VDP_T2_Init
     LD A, 0x02 OR MMU_RAM_SELECT
     OUT (MMU_PAGE2_SET), A
@@ -132,10 +135,12 @@ Main:
 
 ; Previous boot time
     CALL EEPROM_Init
+    JR NZ, .skipPrevBoot
     LD DE, 0x0000
     LD HL, WORKING_MEMORY_START
     LD BC, 24
     CALL EEPROM_SequentialRead
+    JR NZ, .skipPrevBoot
 
     LD HL, (CURSOR_IDX)
     LD DE, RT_PREV_BOOT_TIME_MSG
@@ -143,6 +148,7 @@ Main:
     LD DE, WORKING_MEMORY_START
     CALL PutS_LN
     LD (CURSOR_IDX), HL
+.skipPrevBoot:
 
 ; Initialise RTClock
     CALL RtClock_Init
@@ -275,9 +281,9 @@ MSG_PROMPT:
 PARSE_ERROR_MSG:
     DB "Unknown Command : ", 0x00
 RT_PREV_BOOT_TIME_MSG:
-    DB "Previous Boot Time : ", 0x00
+    DB "Previous Boot : ", 0x00
 RT_CURRENT_TIME_MSG:
-    DB "Current Time   : ", 0x00
+    DB "Current Time  : ", 0x00
 RTCLOCK_FAIL:
     DB "RTClock Error : ", 0x00
 EEPROM_FAIL:
@@ -367,6 +373,7 @@ ROM_JUMP_TABLE:
 ; ==============================================================================
     ORG 0x8000
     include "vdp_t2_init.asm"
+    include "boot_splash.asm"
     ; Pad Bank 1 to exact 16 KB (total Flash image = 32 KB)
     DS 0xC000 - $, 0xFF
 

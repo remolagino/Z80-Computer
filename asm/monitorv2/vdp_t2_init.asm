@@ -96,29 +96,49 @@ Init_Color_Palette:
 Init_Pattern_Generator_Table:
     PUSH AF
     PUSH BC
+    PUSH DE
     PUSH HL
 
-    LD HL, PATTERN_GENERATOR_BASE_ADDR ; start of the pattern generator table
+    ; 1. Load Font 0 (Box-Drawing @ 0x80-0x9F) into VRAM 0x1000 (R#4 = 2, default)
+    LD HL, PATTERN_GENERATOR_BASE_ADDR
     LD A, VRAM_WRITE_MODE
     CALL VDP_Set_VRAM_Address
-
     LD HL, Pattern_Generator_Table
-    LD B, 0x00 ; character index
-    LD C, 0x08; number of bytes per character
-.loop:
+    LD BC, 2048
+    CALL .copy_font_bytes
+
+    ; 2. Preload Font 1 (Semigraphics @ 0x80-0x9F) into VRAM 0x1800 (R#4 = 3)
+    LD HL, PATTERN_GENERATOR_BASE_ADDR + 0x0800
+    LD A, VRAM_WRITE_MODE
+    CALL VDP_Set_VRAM_Address
+    ; 0x00..0x7F (1024 bytes)
+    LD HL, Pattern_Generator_Table
+    LD BC, 1024
+    CALL .copy_font_bytes
+    ; 0x80..0x9F (256 bytes from Semigraphics_Table)
+    LD HL, Semigraphics_Table
+    LD BC, 256
+    CALL .copy_font_bytes
+    ; 0xA0..0xFF (768 bytes)
+    LD HL, Pattern_Generator_Table + (0xA0 * 8)
+    LD BC, 768
+    CALL .copy_font_bytes
+
+    POP HL
+    POP DE
+    POP BC
+    POP AF
+    RET
+
+.copy_font_bytes:
     LD A, (HL)
     OUT (VRAM_DATA), A
     NOP7
     INC HL
-    DJNZ .loop
-    DEC C
-    LD A, C
-    OR A
-    JP NZ, .loop
-.loopEnd:
-    POP HL
-    POP BC
-    POP AF
+    DEC BC
+    LD A, B
+    OR C
+    JR NZ, .copy_font_bytes
     RET
 
 

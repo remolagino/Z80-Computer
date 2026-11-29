@@ -10,12 +10,14 @@
 
 EEPROM_I2C_ADDRESS EQU 0xAE
 
+    IFNDEF MONITOR_ROM_COMPACT
 EEPROM_INIT_MSG:
     DB "Init EEPROM : ", 0x00
 EEPROM_INIT_SUCCESS:
     DB "Success", 0x00
 EEPROM_INIT_FAIL:
     DB "Failed", 0x00
+    ENDIF
 ;EEPROM_RESULT_CODE:
  ;   DB 0x00
 
@@ -51,6 +53,7 @@ EEPROM_SendAddress: ; send Address to read or write - Address in DE
     OR A ; Put the Z Flag at Z to indicate success
     RET
 
+    IFNDEF MONITOR_ROM_COMPACT
 EEPROM_ByteWrite: ; write data in B to address in DE
     CALL I2C_Start_condition
     LD A, EEPROM_I2C_ADDRESS + I2C_WRITE; EEPROM Address, Write
@@ -68,20 +71,40 @@ EEPROM_ByteWrite: ; write data in B to address in DE
     OR A
     CALL I2C_Stop_condition
     RET
+    ENDIF
 
+; Bounded ACK polling: waits up to 250 attempts (~30 ms) for EEPROM write cycle
+; Output: Z flag set if ready, NZ if timeout (error 'T' in A)
+EEPROM_WaitReady:
+    PUSH BC
+    LD B, 250
+.ewr_lp:
+    CALL I2C_Start_condition
+    LD A, EEPROM_I2C_ADDRESS + I2C_WRITE
+    CALL I2C_SendByte
+    JR Z, .ewr_ok
+    CALL I2C_Stop_condition
+    DJNZ .ewr_lp
+    LD A, 'T'
+    OR A                        ; NZ = timeout
+    POP BC
+    RET
+.ewr_ok:
+    XOR A                       ; Z = ready (leaves START + SLA+W active!)
+    POP BC
+    RET
+
+    IFNDEF MONITOR_ROM_COMPACT
 ; write data from (HL) to address in DE - 32 bytes page. 
 ; * HL at end of page to allow for chaining calls for next page
 EEPROM_PageWrite:
     PUSH BC
     PUSH DE
-    CALL I2C_Start_condition
-    LD A, EEPROM_I2C_ADDRESS + I2C_WRITE; EEPROM Address, Write
-    CALL I2C_SendByte ; send device address
-    LD A, 'A'
+    CALL EEPROM_WaitReady
     JR NZ, .exit
     LD A, E
-    AND 0x1F ; align to 32 bytes page boundary
-    LD E,A
+    AND 0xE0 ; align to 32 bytes page boundary (clear bits 4..0!)
+    LD E, A
     CALL EEPROM_SendAddress ; send memory address
     JR NZ, .exit
     LD B, 32
@@ -99,6 +122,7 @@ EEPROM_PageWrite:
     POP DE
     POP BC
     RET
+    ENDIF
 
 ; write BC bytes of data from (HL) to address in DE (page boundary). 
 EEPROM_BulkWrite:
@@ -107,10 +131,10 @@ EEPROM_BulkWrite:
     PUSH HL
 
     LD A, E
-    AND 0x1F ; align to 32 bytes page boundary
-    LD E,A
-; divide BC by 32 to get number of full pages and remaining bytes
-    PUSH BC ; keep orignial for the ramainer
+    AND 0xE0 ; align to 32 bytes page boundary (clear bits 4..0!)
+    LD E, A
+; divide BC by 32 (5 shifts!) to get number of full pages
+    PUSH BC ; keep original for the remainder
     SRL B
     RR C
     SRL B
@@ -119,16 +143,16 @@ EEPROM_BulkWrite:
     RR C
     SRL B
     RR C
+    SRL B
+    RR C
+    LD A, B
+    OR C
+    JR Z, .last32
 .setupPage:
-    CALL I2C_Start_condition
-    LD A, EEPROM_I2C_ADDRESS + I2C_WRITE; EEPROM Address, Write
-    CALL I2C_SendByte ; send device address
-    JR NZ, .setupPage
+    CALL EEPROM_WaitReady
+    JR NZ, .errorPop
     CALL EEPROM_SendAddress ; send memory address
     JR NZ, .errorPop
-    LD A, B
-    or C
-    JR Z, .last32;  
     PUSH BC
     LD B, 32
 .pageWriteLoop:
@@ -150,19 +174,18 @@ EEPROM_BulkWrite:
     LD A, C
     AND 0x1F
     JP Z, .exit
+    LD C, A                     ; C = remainder (1..31)
 .setupRemainerPage:
-    CALL I2C_Start_condition
-    LD A, EEPROM_I2C_ADDRESS + I2C_WRITE; EEPROM Address, Write
-    CALL I2C_SendByte ; send device address
-    JR NZ, .setupRemainerPage
+    CALL EEPROM_WaitReady
+    JR NZ, .error
     CALL EEPROM_SendAddress ; send memory address
-    JR NZ, .errorPop
+    JR NZ, .error
     LD B, C
 .remainerWriteLoop:
     LD A, (HL) ; put data to send in A
     CALL I2C_SendByte ; send data bytes
     LD A, 'E'
-    JR NZ, .errorPop
+    JR NZ, .error
     INC HL
     INC DE
     DJNZ .remainerWriteLoop
@@ -187,6 +210,7 @@ EEPROM_BulkWrite:
 
 
 
+    IFNDEF MONITOR_ROM_COMPACT
 EEPROM_AckPolling:
     CALL I2C_Start_condition
     LD A, EEPROM_I2C_ADDRESS + I2C_WRITE; EEPROM Address, Write
@@ -196,19 +220,17 @@ EEPROM_AckPolling:
     RET
 
 EEPROM_RandomRead: ; read data from address in DE to A
-    CALL I2C_Start_condition
-    LD A, EEPROM_I2C_ADDRESS + I2C_WRITE; EEPROM Address, Write
-    CALL I2C_SendByte ; send device address
-    LD A, 'A'
+    CALL EEPROM_WaitReady
     JR NZ, .exit
     CALL EEPROM_SendAddress ; send memory address
     JR NZ, .exit
-    CALL I2C_Start_condition
+    CALL I2C_Restart_condition
     LD A, EEPROM_I2C_ADDRESS + I2C_READ; EEPROM Address, Read
     CALL I2C_SendByte ; send device address
     LD A, 'A'
     JR NZ, .exit
-    CALL I2C_ReceiveByte ; receive data bytes
+    CALL I2C_ReceiveByte ; receive data byte
+    CALL I2C_Send_NAck   ; NACK final byte per I2C spec!
     CALL I2C_Stop_condition
     RET
 .exit:
@@ -223,26 +245,25 @@ EEPROM_CurrentRead: ; read data from current address to A
     CALL I2C_SendByte ; send device address
     LD A, 'A'
     JR NZ, .exit
-    CALL I2C_ReceiveByte ; receive data bytes
+    CALL I2C_ReceiveByte ; receive data byte
+    CALL I2C_Send_NAck   ; NACK final byte per I2C spec!
     CALL I2C_Stop_condition
     RET
 .exit:
     OR A
     CALL I2C_Stop_condition
     RET
+    ENDIF
 
 
 EEPROM_SequentialRead: ; read BC bytes from address DE to (HL)
     PUSH BC
     PUSH HL
-    CALL I2C_Start_condition
-    LD A, EEPROM_I2C_ADDRESS + I2C_WRITE; EEPROM Address, Write
-    CALL I2C_SendByte ; send device address
-    LD A, 'A'
+    CALL EEPROM_WaitReady
     JR NZ, .exit
     CALL EEPROM_SendAddress ; send memory address
     JR NZ, .exit
-    CALL I2C_Start_condition
+    CALL I2C_Restart_condition
     LD A, EEPROM_I2C_ADDRESS + I2C_READ; EEPROM Address, Read
     CALL I2C_SendByte ; send device address
     LD A, 'A'
@@ -258,12 +279,9 @@ EEPROM_SequentialRead: ; read BC bytes from address DE to (HL)
     CALL I2C_Send_Ack
     JP .readLoop
 .loopEnd:
+    CALL I2C_Send_NAck   ; NACK final byte so EEPROM releases SDA cleanly!
     LD A, 0x00
-    LD (HL), A ; dummy write to HL to indicate end of read
-    ; CALL I2C_Stop_condition
-    ; POP HL
-    ; POP BC
-    ; RET
+    LD (HL), A ; NUL-terminate buffer
 .exit:
     OR A
     CALL I2C_Stop_condition

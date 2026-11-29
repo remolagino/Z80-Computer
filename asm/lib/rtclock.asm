@@ -87,6 +87,7 @@ RtClock_GetDateTime: ; Create a printable DateTime String in (DE) from DS3231 Da
     PUSH HL ; load HL in IX
     POP IX
     LD A, (IX + DS3231.TIME.DOW)
+    AND 0x07 ; mask DS3231 DOW bits (1..7)
     EX DE, HL ; switch the result string pointer in HL
     CALL RtClock_Day2Str ; DE overwritten to DaysTable
     LD A, (DE)
@@ -105,11 +106,13 @@ RtClock_GetDateTime: ; Create a printable DateTime String in (DE) from DS3231 Da
     LD (DE), A
     INC DE
     LD A, (IX + DS3231.TIME.DATE)
+    AND 0x3F ; mask BCD date bits
     CALL Bin2Hex_DE
     LD A, '/'
     LD (DE), A
     INC DE
     LD A, (IX + DS3231.TIME.MONTH)
+    AND 0x1F ; mask out DS3231 Century bit (bit 7)!
     CALL Bin2Hex_DE
     LD A, '/'
     LD (DE), A
@@ -126,16 +129,19 @@ RtClock_GetDateTime: ; Create a printable DateTime String in (DE) from DS3231 Da
     LD (DE), A
     INC DE
     LD A, (IX + DS3231.TIME.HOUR)
+    AND 0x3F ; mask 24-hour BCD bits
     CALL Bin2Hex_DE
     LD A, ':'
     LD (DE), A
     INC DE
     LD A, (IX + DS3231.TIME.MINUTE)
+    AND 0x7F
     CALL Bin2Hex_DE
     LD A, ':'
     LD (DE), A
     INC DE
     LD A, (IX + DS3231.TIME.SECOND)
+    AND 0x7F
     CALL Bin2Hex_DE
     LD A, 0x00
     LD (DE), A
@@ -209,10 +215,12 @@ RtClock_SetTime: ; set time from (HL) - Z flag set if success
     RET
 
 
-RtClock_Day2Str: ; in : A is day number - out : (DE) point to day
+RtClock_Day2Str: ; in : A is day number (1..7) - out : (DE) point to day
     PUSH BC
-    CP 0x00
-    JP Z, .error
+    OR A
+    JR Z, .error
+    CP 8
+    JR NC, .error
     LD DE, DAYS_TABLE
     DEC A
     JP Z, .end

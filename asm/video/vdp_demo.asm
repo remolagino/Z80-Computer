@@ -823,8 +823,10 @@ SCENE5_ROTATING_STAR:
     POP     BC
     DJNZ    .s5_star_lp
 
-    ; Flip visible page cleanly during VBlank!
+    ; Wait for drawing to finish, then lock to exact 25 Hz (2 VBlanks per page)
+    ; so both fields of PAL LCD deinterlacers see the exact same page (zero ghost/flicker)
     CALL    VDP_WAIT_CE
+    CALL    VDP_WAIT_VBLANK
     CALL    VDP_WAIT_VBLANK
     LD      A, (DB_PAGE)
     OR      A
@@ -988,9 +990,13 @@ VDP_SET_VRAM_WR:
     POP     AF
     RET
 
-; ~3.1 us delay at 10 MHz (exceeds V9938 2.0 us register/palette/VBlank recovery)
+; ~8.5 us delay at 10 MHz (extra-generous V9938 register/status recovery)
 VDP_IO_DELAY:
-    NOP
+    PUSH    BC
+    LD      B, 4
+.vid_lp:
+    DJNZ    .vid_lp
+    POP     BC
     RET
 
 ; 10 MHz-safe V9938 register write (3.1 us between both OUT (VDP_CTRL) bytes)
@@ -1024,6 +1030,7 @@ VDP_WAIT_CE:
     CALL    VDP_Write_Reg
     CALL    VDP_IO_DELAY
 .wce_lp:
+    CALL    VDP_IO_DELAY
     IN      A, (VDP_CTRL)
     BIT     0, A
     JR      NZ, .wce_lp
@@ -1031,6 +1038,24 @@ VDP_WAIT_CE:
     XOR     A
     CALL    VDP_Write_Reg
     CALL    VDP_IO_DELAY
+    POP     BC
+    POP     AF
+    RET
+
+; Wait for VBlank using S#0 bit 7 (F flag, latches at scanline 212)
+VDP_WAIT_VBLANK_S0:
+    PUSH    AF
+    PUSH    BC
+    LD      C, 15
+    XOR     A
+    CALL    VDP_Write_Reg           ; Select S#0
+    CALL    VDP_IO_DELAY
+    IN      A, (VDP_CTRL)           ; Clear any stale F flag
+.wvs0_lp:
+    CALL    VDP_IO_DELAY
+    IN      A, (VDP_CTRL)
+    BIT     7, A
+    JR      Z, .wvs0_lp
     POP     BC
     POP     AF
     RET
@@ -1044,10 +1069,12 @@ VDP_WAIT_VBLANK:
     CALL    VDP_Write_Reg
     CALL    VDP_IO_DELAY
 .wvb0:
+    CALL    VDP_IO_DELAY
     IN      A, (VDP_CTRL)
     BIT     6, A
     JR      NZ, .wvb0               ; wait if already in VBlank
 .wvb1:
+    CALL    VDP_IO_DELAY
     IN      A, (VDP_CTRL)
     BIT     6, A
     JR      Z, .wvb1                ; wait for VBlank start
@@ -1270,7 +1297,27 @@ POLL_DEMO_KEY:
     JR      Z, .pk_next
     CP      RIGHT_KEY_CODE
     JR      Z, .pk_next
+    CP      '1'
+    JR      Z, .pk_m1
+    CP      '2'
+    JR      Z, .pk_m2
+    CP      '3'
+    JR      Z, .pk_m3
+    CP      '4'
+    JR      Z, .pk_m4
     XOR     A                       ; Ignore other keys
+    RET
+.pk_m1:
+    LD      A, 0x11
+    RET
+.pk_m2:
+    LD      A, 0x12
+    RET
+.pk_m3:
+    LD      A, 0x13
+    RET
+.pk_m4:
+    LD      A, 0x14
     RET
 .pk_next:
     LD      A, 1
@@ -1372,6 +1419,7 @@ CIRCLE_Y_TAB:
 ; ------------------------------------------------------------------------------
 SAVED_STDIO:    DB 0
 CUR_SCENE:      DB 0
+S5_MODE:        DB 1
 PAL_PHASE:      DB 0
 SCROLL_Y:       DB 0
 DB_PAGE:        DB 0

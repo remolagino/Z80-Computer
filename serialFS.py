@@ -33,12 +33,28 @@ def send_Nack():
 
     
 def main():
-
+    global ser
     dir = Path.cwd()
     print(dir)
 
     while True:
-        line = ser.readline().decode('iso8859_15').strip()
+        try:
+            line = ser.readline().decode('iso8859_15', errors='replace').strip()
+        except serial.SerialException as e:
+            print(f"\nSerial disconnected ({e}). Waiting for {comport} to reconnect...")
+            try:
+                ser.close()
+            except Exception:
+                pass
+            while True:
+                time.sleep(1.0)
+                try:
+                    ser = serial.Serial(comport, 57600, timeout=1)
+                    print(f"Reconnected to {comport}!")
+                    break
+                except serial.SerialException:
+                    pass
+            continue
         if not line:
             continue
         print(f"Received -> {line}")
