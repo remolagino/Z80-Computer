@@ -721,9 +721,9 @@ FAT_CMD_LOAD:
     CALL FS_OpenFile
     JP C, .openErr
 
-    ; Read up to 16 KB (0x4000) into target RAM address
+    ; Read up to 32 KB (0x8000) into target RAM address
     LD HL, (SHELL_OUT_ADDR)
-    LD BC, 0x4000
+    LD BC, 0x8000
     CALL FS_ReadBytes
     PUSH AF
     CALL FS_CloseFile
@@ -850,8 +850,9 @@ FAT_CMD_RUN_EX:
     CALL FS_OpenFile
     JR C, .openErr
 
+    ; Read up to full 32 KB user RAM (0x4000..0xBFFF, stops before Monitor RAM 0xC000)
     LD HL, PROGRAM_BASE_ADDRESS
-    LD BC, 0x4000
+    LD BC, 0x8000
     CALL FS_ReadBytes
     PUSH AF
     CALL FS_CloseFile

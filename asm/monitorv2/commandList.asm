@@ -228,6 +228,20 @@ Cmd_mount:
     JR C, .mnt_err
     LD A, B
     CALL FAT_SELECT_MIRROR_DCB
+    ; Reset mounted drive's current directory to root ("/", cluster 0x0000)
+    LD A, B
+    CALL FAT_CMD_SET_DRIVE_PARAMS
+    LD HL, (SHELL_CURRENT_DIR_ADDR)
+    XOR A
+    LD (HL), A
+    INC HL
+    LD (HL), A
+    LD HL, (SHELL_CANONICAL_PATH_ADDR)
+    LD (HL), '/'
+    INC HL
+    LD (HL), A
+    LD A, (SHELL_DRIVE_LETTER)
+    CALL FAT_CMD_SET_DRIVE_PARAMS
     LD HL, (CURSOR_IDX)
     LD DE, FAT_CMD_OK_MSG
     CALL PutS_LN
@@ -376,9 +390,13 @@ Cmd_run:
     XOR A
     RET
 
-; Sync SHELL_DRIVE_LETTER & FAT_CMD drive pointers with Monitor's (DRIVE_LETTER)
-; so exiting a RAM program that switched drives (e.g. vgm_player) never desyncs ls/cd.
+; Restore safe Monitor v2 IRQ/MMU state & sync SHELL_DRIVE_LETTER with (DRIVE_LETTER)
+; so exiting any RAM program never leaves IM 2, EI, wrong Page 2 bank, or desynced drive.
 Cmd_SyncDriveAfterRun:
+    DI
+    IM 1
+    LD A, 0x02 OR MMU_RAM_SELECT
+    OUT (MMU_PAGE2_SET), A
     LD A, (DRIVE_LETTER)
     CP 'B'
     JR Z, .sync_sd

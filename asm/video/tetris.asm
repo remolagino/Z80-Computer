@@ -37,6 +37,9 @@
 ; ------------------------------------------------------------------------------
 ; Hardware I/O Ports & Constants
 ; ------------------------------------------------------------------------------
+PIO_CTRL_B_PORT     EQU 0x03        ; Z80 PIO Port B Control (for IRQ silence)
+SIO_CTRL_A_PORT     EQU 0x12        ; Z80 SIO Ch A Control (for IRQ silence)
+SIO_CTRL_B_PORT     EQU 0x13        ; Z80 SIO Ch B Control (for IRQ silence)
 CTC_CH0_PORT        EQU 0x20        ; Z80 CTC Channel 0 (10 MHz CLK)
 CTC_CH3_PORT        EQU 0x23        ; CTC Ch 3 counter (great RNG seed!)
 VDP_DATA            EQU 0x40        ; V9938 VRAM Data
@@ -87,6 +90,25 @@ MMU_SetPage2        EQU JT_MMU_SetPage2
 ; ------------------------------------------------------------------------------
 TETRIS_MAIN:
     DI
+
+    ; Defensively ensure Page 2 = RAM Bank 2 (for RLE artwork in 0x8000..0x9CFF)
+    LD      A, 2
+    LD      B, MMU_RAM_SELECT
+    CALL    MMU_SetPage2
+
+    ; Defensively silence all other peripheral IRQ sources before IM 2 + EI
+    LD      A, 0x03                 ; Disable CTC Ch 0
+    OUT     (CTC_CH0_PORT), A
+    LD      A, 1                    ; SIO Ch A WR1 = 0 (no interrupts)
+    OUT     (SIO_CTRL_A_PORT), A
+    XOR     A
+    OUT     (SIO_CTRL_A_PORT), A
+    LD      A, 1                    ; SIO Ch B WR1 = 0 (no interrupts)
+    OUT     (SIO_CTRL_B_PORT), A
+    XOR     A
+    OUT     (SIO_CTRL_B_PORT), A
+    LD      A, 0x03                 ; Disable PIO Port B interrupts
+    OUT     (PIO_CTRL_B_PORT), A
 
     ; Save STDIO and enable keyboard + serial
     LD      A, (STDIO_STREAM_SELECT)
@@ -1563,6 +1585,18 @@ EXIT_GAME:
     LD      C, 23
     XOR     A
     CALL    VDP_Write_Reg
+
+    ; Flush any latched V9938 S#1 / S#0 IRQ flags and leave R#15 = 0
+    LD      C, 15
+    LD      A, 1
+    CALL    VDP_Write_Reg
+    CALL    VDP_IO_DELAY
+    IN      A, (VDP_CTRL)
+    LD      C, 15
+    XOR     A
+    CALL    VDP_Write_Reg
+    CALL    VDP_IO_DELAY
+    IN      A, (VDP_CTRL)
     LD      C, 14
     XOR     A
     CALL    VDP_Write_Reg
@@ -2000,6 +2034,18 @@ INIT_SCREEN5:
     LD      C, 23
     XOR     A
     CALL    VDP_Write_Reg
+
+    ; Flush any latched V9938 S#1 / S#0 IRQ flags and leave R#15 = 0
+    LD      C, 15
+    LD      A, 1
+    CALL    VDP_Write_Reg
+    CALL    VDP_IO_DELAY
+    IN      A, (VDP_CTRL)
+    LD      C, 15
+    XOR     A
+    CALL    VDP_Write_Reg
+    CALL    VDP_IO_DELAY
+    IN      A, (VDP_CTRL)
 
     LD      C, 16
     XOR     A
@@ -2663,13 +2709,7 @@ NUM_BUF:            DS 8
 BOARD_MEM:          DS BOARD_W * BOARD_H
 
 ; ==============================================================================
-; RLE-Compressed BPS MSX2 Title Screen & Gameplay Kremlin Background
-; ==============================================================================
-    INCLUDE "tetris_title_rle.inc"
-    INCLUDE "tetris_bg_rle.inc"
-
-; ==============================================================================
-; 256-Byte Aligned Z80 IM 2 Vector Table
+; 256-Byte Aligned Z80 IM 2 Vector Table (kept inside Page 1 before RLE blobs!)
 ; ==============================================================================
     ALIGN   256
 IM2_VEC_TABLE:
@@ -2677,3 +2717,9 @@ IM2_VEC_TABLE:
     DUP     127
     DW      ISR_DUMMY_RETI
     EDUP
+
+; ==============================================================================
+; RLE-Compressed BPS MSX2 Title Screen & Gameplay Kremlin Background
+; ==============================================================================
+    INCLUDE "tetris_title_rle.inc"
+    INCLUDE "tetris_bg_rle.inc"
