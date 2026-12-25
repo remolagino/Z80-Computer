@@ -1,0 +1,4 @@
+[1218/225521.446:ERROR:ui\gl\direct_composition_support.cc:612] AMD VideoProcessorGetOutputExtension failed: Paramètre incorrect. (0x80070057)
+[1219/000249.511:ERROR:ui\gl\direct_composition_support.cc:612] AMD VideoProcessorGetOutputExtension failed: Paramètre incorrect. (0x80070057)
+[1219/155950.341:ERROR:ui\gl\direct_composition_support.cc:612] AMD VideoProcessorGetOutputExtension failed: Paramètre incorrect. (0x80070057)
+[1225/233534.388:ERROR:ui\gl\direct_composition_support.cc:612] AMD VideoProcessorGetOutputExtension failed: Paramètre incorrect. (0x80070057)
